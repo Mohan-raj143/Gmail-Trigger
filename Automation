@@ -1,0 +1,227 @@
+{
+  "nodes": [
+    {
+      "parameters": {
+        "resource": "message",
+        "subject": "={{$json.subject}}",
+        "message": "={{$json.body}}",
+        "toList": [
+          "={{ $json.matchedEmail }}"
+        ],
+        "additionalFields": {}
+      },
+      "id": "ec99a421-21a8-4bd8-abd3-dd367b3913e0",
+      "name": "Send Email1",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 1,
+      "position": [
+        608,
+        0
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "A5udkePwdcuvjwcz",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "get",
+        "messageId": "={{ $json.id }}",
+        "additionalFields": {
+          "format": "raw"
+        }
+      },
+      "id": "64f45eec-95cd-4f39-9722-a436724b0496",
+      "name": "Gmail Get (Raw)",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 1,
+      "position": [
+        -208,
+        -144
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "A5udkePwdcuvjwcz",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "16UXmhCutFxh-k9CHqf__fPttJFb-er1QTk0VNwWEOok",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Sheet1",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "id": "cb7081a9-3e7a-4c9f-90b6-bca4b1cfac10",
+      "name": "Google Sheets - Get Keywords",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 3,
+      "position": [
+        -96,
+        144
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOibk4iypAl8aLrK",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combinationMode": "multiplex",
+        "options": {}
+      },
+      "id": "079bd6d0-61d0-41be-b4c6-24c650322851",
+      "name": "Merge Raw Email + Keywords",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "filters": {}
+      },
+      "id": "bce3d139-2491-4dfe-8038-db55396373bd",
+      "name": "Gmail Trigger1",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1,
+      "position": [
+        -464,
+        48
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "A5udkePwdcuvjwcz",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "functionCode": "// Get subject from current item (decoded MIME output)\nlet emailSubject = $json.subject || \"\";\n\n// Get body from decoded MIME output — prefer plain text, then HTML, then raw body\nconst emailBody =\n  $json.textPlain?.trim() ||\n  $json.textHtml?.trim() ||\n  $json.bodyText?.trim() ||\n  $json.bodyHtml?.trim() ||\n  \"\";\n\n// Get keyword/email list from Google Sheets node\nconst keywordsList = $items(\"Google Sheets - Get Keywords\", 0).map(item => ({\n  keyword: item.json.Keyword?.trim() || \"\",\n  email: item.json.Email?.trim() || \"\"\n}));\n\nlet matched = false;\nlet matchedKeyword = \"\";\nlet matchedEmail = \"\";\n\n// Check keyword match in subject or body\nfor (const entry of keywordsList) {\n  if (\n    entry.keyword &&\n    (emailSubject.includes(entry.keyword) || emailBody.includes(entry.keyword))\n  ) {\n    matched = true;\n    matchedKeyword = entry.keyword;\n    matchedEmail = entry.email;\n\n    // Remove the keyword from the subject\n    emailSubject = emailSubject.replace(entry.keyword, \"\").trim();\n\n    break; // Stop at first match\n  }\n}\n\nreturn [\n  {\n    matched,\n    matchedEmail,\n    matchedKeyword,\n    subject: emailSubject,\n    body: emailBody\n  }\n];\n"
+      },
+      "id": "81698d0b-4866-45bd-b766-e7378d3247a3",
+      "name": "Match Keyword & Prepare Email1",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        400,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get the raw base64 string from Gmail node\nconst rawBase64 = $json.raw;\nconst rawStr = Buffer.from(rawBase64, 'base64').toString('utf8');\n\n// Extract Subject\nconst subjectMatch = rawStr.match(/^Subject: (.+)$/m);\nconst subject = subjectMatch ? subjectMatch[1] : '';\n\n// Try to find plain text part\nlet bodyText = '';\nconst plainMatch = rawStr.match(/Content-Type: text\\/plain;[^\\n]*\\n(?:[^\\n]*\\n)*?([\\s\\S]*?)\\n--/);\nif (plainMatch) {\n  bodyText = plainMatch[1].trim();\n}\n\n// Try to find HTML part\nlet bodyHtml = '';\nconst htmlMatch = rawStr.match(/Content-Type: text\\/html;[^\\n]*\\n(?:[^\\n]*\\n)*?([\\s\\S]*?)\\n--/);\nif (htmlMatch) {\n  bodyHtml = htmlMatch[1].trim();\n}\n\n// Fallback: if no HTML, use text\nif (!bodyHtml && bodyText) {\n  bodyHtml = bodyText;\n}\n\nreturn [\n  {\n    json: {\n      subject,\n      bodyText,\n      bodyHtml\n    }\n  }\n];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -16,
+        -144
+      ],
+      "id": "a6ffe242-1ee1-4f56-8077-5b0b3a782b0e",
+      "name": "Decode MIME Email"
+    }
+  ],
+  "connections": {
+    "Gmail Get (Raw)": {
+      "main": [
+        [
+          {
+            "node": "Decode MIME Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Sheets - Get Keywords": {
+      "main": [
+        [
+          {
+            "node": "Merge Raw Email + Keywords",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge Raw Email + Keywords": {
+      "main": [
+        [
+          {
+            "node": "Match Keyword & Prepare Email1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail Trigger1": {
+      "main": [
+        [
+          {
+            "node": "Gmail Get (Raw)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Google Sheets - Get Keywords",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Match Keyword & Prepare Email1": {
+      "main": [
+        [
+          {
+            "node": "Send Email1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decode MIME Email": {
+      "main": [
+        [
+          {
+            "node": "Merge Raw Email + Keywords",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "2576fa5c6c4c0ce78b4a1aa86a99391109e1a8d5305ea51e629a486416a26a1a"
+  }
+}
